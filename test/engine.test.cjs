@@ -96,3 +96,41 @@ test('evaluateRecords + stickiness run on manual rounds', () => {
   const s = B.stickiness(rounds);
   assert.ok(s.pairs >= 1);
 });
+
+test('nhớ bài: dự đoán lá chung kế tiếp tốt hơn đoán bừa khi xào ẩu, hết tác dụng khi xào kỹ', () => {
+  const rate = (R) => {
+    const m = B.memoryModel({ players: 4, boardLen: 3, riffles: R, trials: 8000 });
+    const rand = B.rng(555 + R); let hit = 0; const N = 1500;
+    for (let t = 0; t < N; t++) {
+      const r1 = B.dealRound(B.shuffleInPlace(B.FULL.slice(), rand), 4, true, true);
+      let d = B.gather(r1); for (let i = 0; i < R; i++) d = B.riffle(d, rand); d = B.cutDeck(d, rand);
+      const r2 = B.dealRound(d, 4, true, true);
+      const known = r2.hands[0].concat(r2.board.slice(0, 3)); const w = B.memoryWeights(m, r1, known);
+      if (B.remainingDeck(known).sort((x, y) => w.board[y] - w.board[x]).slice(0, 5).includes(r2.board[3])) hit++;
+    }
+    return hit / N;
+  };
+  const base = 5 / 47;
+  assert.ok(rate(2) > base * 1.6, 'xào 2 lần phải hơn hẳn đoán bừa');
+  assert.ok(Math.abs(rate(7) - base) < 0.035, 'xào kỹ phải ngang đoán bừa');
+});
+
+test('equityWeighted không trọng số khớp equity chuẩn; decide theo pot odds', () => {
+  const hero = ['Ah', 'Kh'].map(B.parse), board = ['2h', '7h', '9c'].map(B.parse);
+  const a = B.equity({ hero, board, opponents: 3, iters: 20000, seed: 1 }).equity;
+  const b = B.equityWeighted({ hero, board, opponents: 3, iters: 20000, seed: 2 }).equity;
+  assert.ok(Math.abs(a - b) < 0.015, `${a} vs ${b}`);
+  assert.equal(B.decide(0.30, 4, 100, 20).action, 'theo'); // cần 16,7%
+  assert.equal(B.decide(0.10, 4, 100, 20).action, 'bo');
+  assert.equal(B.decide(0.60, 4, 100, 20).action, 'to');
+});
+
+test('ước lượng số lần xào từ sổ', () => {
+  const mk = (R, seed) => { const rand = B.rng(seed); const rs = [];
+    let r = B.dealRound(B.shuffleInPlace(B.FULL.slice(), rand), 4, true, true);
+    for (let i = 0; i < 15; i++) { rs.push({ id: i, game: 'poker', players: 4, heroSeat: 0, hands: r.hands, board: r.board });
+      let d = B.gather(r); for (let k = 0; k < R; k++) d = B.riffle(d, rand); d = B.cutDeck(d, rand); r = B.dealRound(d, 4, true, true); }
+    return rs; };
+  assert.ok(B.estimateRiffles(mk(1, 77)).best <= 2);
+  assert.ok(B.estimateRiffles(mk(7, 78)).best >= 4);
+});

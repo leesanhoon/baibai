@@ -130,3 +130,9 @@ p .pc,li .pc{display:inline-flex;vertical-align:middle;margin:0 2px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--s2);border:1px solid var(--line);color:var(--tx);padding:10px 16px;border-radius:10px;z-index:20;box-shadow:0 8px 22px rgba(0,0,0,.35);max-width:92vw}
 .aiout{margin-top:10px}.aiout h4{margin:12px 0 4px;font-size:1rem}.aiout p{margin:.3em 0 .6em}
 .ailist{margin:.3em 0 .8em;padding-left:1.2em}.ailist li{margin:.2em 0;max-width:62ch}
+.mini{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--mu,#a9b8ad);flex:1;min-width:120px}
+.mini input{width:100%}
+.decide{border-left:4px solid var(--line);padding-left:12px}
+.decide.ok{border-color:var(--ok)}.decide.warn{border-color:var(--warn)}.decide.bad{border-color:var(--bad)}
+.decide .big{font-size:1.35rem;font-weight:700;margin:.2em 0}
+.list li .pc{vertical-align:middle;margin-right:6px}

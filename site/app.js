@@ -10,7 +10,7 @@
 
   // ---------- state ----------
   const DEF = {
-    poker: { players: 4, hero: [], board: [], dead: [] },
+    poker: { players: 4, hero: [], board: [], dead: [], pot: 0, call: 0, mem: 'auto' },
     xd: { rule: 'vn', decks: 1, player: [], up: [], seen: [] },
     ledger: { game: 'poker', players: 4, heroSeat: 0, names: [] },
     rounds: [],
@@ -283,6 +283,11 @@
           <div class="field"><span>Bài chung trên bàn (flop 3 · turn 1 · river 1)</span>${slots('board', P.board, 5, 'Bài chung')}</div>
           <div class="field"><span>Lá đã lộ khác <span class="muted small">(ai đó lật ngửa, tuỳ chọn)</span></span>
             <div class="row"><div class="cards">${cardsRow(P.dead, 'xs')}</div><button class="btn ghost sm" id="pkDead">Sửa</button></div></div>
+          <div class="field"><span>Tiền cược <span class="muted small">(tuỳ chọn, để máy tính có đáng theo không)</span></span>
+            <div class="row"><label class="mini">Trên bàn đang có<input type="number" min="0" step="any" inputmode="decimal" id="pkPot" value="${P.pot || ''}" placeholder="0"></label>
+            <label class="mini">Bạn phải bỏ thêm<input type="number" min="0" step="any" inputmode="decimal" id="pkCall" value="${P.call || ''}" placeholder="0"></label></div></div>
+          <div class="field"><span>Dùng dữ liệu ván trước trong Sổ <span class="muted small">(bàn xào bài kiểu nào?)</span></span>
+            ${seg('mem', [['auto', 'Máy tự đoán'], ['1', 'Xào 1 lần'], ['2', 'Xào 2–3 lần'], ['7', 'Xào kỹ'], ['off', 'Không dùng']], P.mem || 'auto')}</div>
           <div class="row">
             <button class="btn" id="pkCam">Quét bằng camera</button>
             <button class="btn ghost" id="pkClear">Ván mới</button>
@@ -310,8 +315,63 @@
       const r = await scanCards([{ label: '2 lá trên tay bạn', max: 2 }, { label: 'Bài chung trên bàn (nếu có)', max: 5 }], { exclude: P.dead });
       if (r) { P.hero = r[0]; P.board = r[1]; save(); renderPoker(); }
     };
-    $('#pkClear').onclick = () => { P.hero = []; P.board = []; P.dead = []; save(); renderPoker(); };
+    $('#pkClear').onclick = () => { P.hero = []; P.board = []; P.dead = []; P.pot = 0; P.call = 0; save(); renderPoker(); };
+    const money = () => { P.pot = Math.max(0, +$('#pkPot').value || 0); P.call = Math.max(0, +$('#pkCall').value || 0); save(); computePoker(); };
+    $('#pkPot').onchange = money; $('#pkCall').onchange = money;
+    view.querySelector('[data-seg="mem"]').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { P.mem = b.dataset.v; save(); renderPoker(); } });
     if (P.hero.length === 2) later(computePoker);
+  }
+  const fmtN = (x) => (+x).toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+  function lastPokerRound(players) {
+    for (let i = S.rounds.length - 1; i >= 0; i--) {
+      const r = S.rounds[i];
+      if (r.game === 'poker') return r.players === players ? r : { mismatch: r };
+    }
+    return null;
+  }
+  function memoryAnalysis(P) {
+    if (P.mem === 'off') return null;
+    const prev = lastPokerRound(P.players);
+    const head = '<div class="sec"><h3>Dự đoán từ ván trước</h3>';
+    if (!prev) return { html: head + '<p class="small muted">Chưa có ván Poker nào trong Sổ. Ghi ván vừa chơi vào Sổ (quét camera bài mọi người khi lật) thì ván sau máy sẽ dùng được.</p></div>', summary: 'chưa có ván trước' };
+    if (prev.mismatch) return { html: head + `<p class="small muted">Ván gần nhất trong Sổ có ${prev.mismatch.players} người, khác số người hiện tại (${P.players}), nên chưa dùng được.</p></div>`, summary: 'ván trước khác số người' };
+    const known = P.hero.concat(P.board);
+    const seen = new Set(prev.hands.flat().concat(prev.board || []));
+    if (!known.some((c) => seen.has(c))) return { html: head + '<p class="small muted">Các lá bạn đang thấy không có lá nào xuất hiện ở ván trước, nên ván trước không giúp được gì. Máy dùng xác suất chuẩn.</p></div>', summary: 'không lá nào trùng ván trước' };
+    let R, how;
+    if (P.mem === 'auto') {
+      const est = B.estimateRiffles(S.rounds.filter((r) => r.game === 'poker'));
+      if (est.best == null || est.pairs < 3) { R = 2; how = `Sổ mới có ${est.pairs} cặp ván liền nhau đủ bài, chưa đủ để máy tự đoán cách xào (cần từ 3). Tạm giả sử bàn xào 2–3 lần.`; }
+      else { R = est.best; how = `Từ ${est.pairs} cặp ván trong Sổ, máy đoán bàn này xào khoảng <b>${R >= 7 ? '7 lần trở lên (kỹ)' : R + ' lần'}</b>.`; }
+    } else { R = +P.mem; how = R >= 7 ? 'Bạn chọn: bài xào kỹ.' : `Bạn chọn: xào ${R === 1 ? '1 lần' : '2–3 lần'}.`; if (R === 2) R = 2; }
+    if (R >= 7) return { html: head + `<p class="small">${how}</p><p class="small">Bài xào kỹ thì ván trước <b>không giúp đoán được gì</b>. Mọi lá còn lại có khả năng ra như nhau. Máy dùng xác suất chuẩn.</p></div>`, summary: 'bài xào kỹ, dữ liệu cũ vô dụng' };
+    const bl = Math.min(4, P.board.length);
+    if (P.board.length === 5) return { html: head + '<p class="small muted">Đã đủ 5 lá chung, không còn lá nào để đoán.</p></div>', summary: 'đã đủ bài chung' };
+    const model = B.memoryModel({ players: P.players, boardLen: bl === 1 || bl === 2 ? 0 : bl, riffles: R, heroSeat: 0, trials: 12000 });
+    const w = B.memoryWeights(model, prev, known.slice(0, model.board.length));
+    const eqm = B.equityWeighted({ hero: P.hero, board: P.board, dead: P.dead, opponents: P.players - 1, iters: 8000, weights: w });
+    const un = B.remainingDeck(known.concat(P.dead));
+    const tot = un.reduce((a, c) => a + w.board[c], 0);
+    const top = un.map((c) => ({ c, p: w.board[c] / tot })).sort((a, b) => b.p - a.p);
+    const base = 1 / un.length;
+    const next = ['flop', '', '', 'turn', 'river'][P.board.length];
+    const hot = top.filter((x) => x.p / base >= 1.5).slice(0, 8);
+    const cold = top.filter((x) => x.p / base <= 0.35);
+    const pHot = hot.reduce((a, x) => a + x.p, 0);
+    const pCold = cold.reduce((a, x) => a + x.p, 0);
+    const nowEq = B.equity({ hero: P.hero, board: P.board, dead: P.dead, opponents: P.players - 1, iters: 8000, seed: 7 }).equity;
+    const d = eqm.equity - nowEq;
+    const nextName = next === 'flop' ? 'đầu tiên của flop' : next;
+    let html = head + `<p class="small">${how}</p>`;
+    if (hot.length) html += `<p class="small">Lá ${nextName} <b>dễ ra hơn</b> theo ván trước (mỗi lá bình thường chỉ ${pct(base)}):</p>
+      <ul class="list">${hot.map((x) => `<li><span>${pc(x.c, 'xs')} <span class="muted small">gấp ${(x.p / base).toFixed(1)} lần bình thường</span></span><b>${pct(x.p)}</b></li>`).join('')}</ul>
+      <p class="small">${hot.length} lá này cộng lại: <b>${pct(pHot)}</b> (bình thường ${pct(hot.length * base)}).</p>`;
+    else html += `<p class="small">Không có lá nào nổi bật dễ ra hơn hẳn cho lá ${nextName}.</p>`;
+    if (cold.length) html += `<p class="small"><b>Khó ra</b> ở lá ${nextName} (${cold.length} lá, cộng lại chỉ ${pct(pCold)} thay vì ${pct(cold.length * base)}):</p>
+      <div class="cards">${cold.slice(0, 16).map((x) => pc(x.c, 'xs')).join('')}${cold.length > 16 ? '<span class="muted small">…</span>' : ''}</div>`;
+    html += `<p class="small">Phần ăn của bạn khi tính cả ván trước: <b>${pct(eqm.equity)}</b> (xác suất chuẩn: ${pct(nowEq)}, ${Math.abs(d) < 0.01 ? 'gần như không đổi' : d > 0 ? 'tăng ' + pct(d) : 'giảm ' + pct(-d)}).</p>
+      <p class="muted small">Đây chỉ là nghiêng xác suất, không phải biết chắc. Kiểm chứng trên giả lập (bàn 4 người, xào 2 lần): sau flop, 5 lá máy chọn chứa đúng lá turn khoảng 23% số lần, đoán bừa chỉ 11%. Xào từ 5 lần trở lên thì gần như hết tác dụng.</p></div>`;
+    return { html, eq: eqm, summary: `${how.replace(/<[^>]+>/g, '')} Lá kế dễ ra hơn: ${hot.slice(0, 5).map((x) => B.label(x.c) + ' ' + pct(x.p)).join(', ') || 'không có lá nổi bật'}; khó ra: ${cold.length} lá (bình thường ${pct(base)}/lá). Phần ăn tính cả ván trước ${pct(eqm.equity)} so với chuẩn ${pct(nowEq)}.` };
   }
   function computePoker() {
     const P = S.poker, el = $('#pkRes');
@@ -349,10 +409,29 @@
         ${Object.keys(groups).sort((a, b) => b - a).map((k) => `<div style="margin-top:10px"><div class="small muted">→ ${B.CATS[k]} (${groups[k].length} lá)</div><div class="cards">${groups[k].map((c) => pc(c, 'xs')).join('')}</div></div>`).join('')}
         <p class="muted small">Đây là các lá giúp bạn mạnh hơn bài trên bàn. Đối thủ vẫn có thể mạnh hơn.</p></div>`;
     }
+    // ---- Dự đoán từ ván trước + đi tiếp hay dừng ----
+    const mem = memoryAnalysis(P);
+    const eqUse = mem && mem.eq ? mem.eq.equity : eq.equity;
+    const dc = B.decide(eqUse, P.players, P.pot || 0, P.call || 0);
+    const ACT = { to: ['Đi tiếp mạnh (tố)', 'ok'], theo: ['Đi tiếp (theo)', 'ok'], xem: ['Đi tiếp nếu không phải bỏ thêm tiền', 'warn'], bo: ['Dừng (bỏ bài)', 'bad'] };
+    const [actTxt, actCls] = ACT[dc.action];
+    let dh = `<div class="sec decide ${actCls}"><h3>Nên đi tiếp hay dừng?</h3><p class="big">${actTxt}</p>`;
+    if (dc.mode === 'pot') {
+      dh += `<p class="small">Bạn bỏ thêm ${fmtN(P.call)} để tranh ${fmtN(P.pot + P.call)}. Cần ăn được ít nhất <b>${pct(dc.need)}</b> mới có lời, bạn đang có <b>${pct(eqUse)}</b>.
+        Trung bình mỗi lần theo như vậy bạn ${dc.ev >= 0 ? 'lời' : 'lỗ'} khoảng <b>${fmtN(Math.abs(dc.ev))}</b>.</p>`;
+    } else {
+      dh += `<p class="small">Bạn đang ăn được <b>${pct(eqUse)}</b>, mức chia đều của bàn ${P.players} người là ${pct(dc.fair)}. Nhập tiền cược ở bên trái để máy tính chính xác có đáng theo không.</p>`;
+    }
+    dh += `<p class="muted small">${mem && mem.eq ? 'Đã tính cả dữ liệu ván trước.' : 'Tính theo xác suất chuẩn (bài xào ngẫu nhiên).'} Gợi ý chỉ dựa trên bài, chưa tính cách người khác đặt cược.</p></div>`;
+    h = h.replace('<div class="kpis">', dh + '<div class="kpis">');
+    if (mem) h += mem.html;
     const box = aiBox('pkAi', 'Hỏi AI', (q) => {
       const grp = {};
       if (o) o.outs.forEach((x) => { (grp[B.CATS[x.cat]] = grp[B.CATS[x.cat]] || []).push(B.label(x.card)); });
       return ai('/api/advice', { game: 'poker', question: q, state: {
+        'Gợi ý của máy': actTxt, 'Tiền trên bàn': P.pot || 'không nhập', 'Phải bỏ thêm': P.call || 'không nhập',
+        'Cần ăn được tối thiểu để có lời': dc.mode === 'pot' ? pct(dc.need) : null,
+        'Dữ liệu ván trước': mem ? mem.summary : 'không dùng',
         'Bài trên tay': cardsTxt(P.hero), 'Bài chung đang có': cardsTxt(P.board) || 'chưa ra', 'Lá đã lộ khác': cardsTxt(P.dead) || 'không',
         'Số người cả bàn (kể cả mình)': P.players, 'Vòng': stage,
         'Tỉ lệ THẮNG cả ván nếu chơi tới cuối': pct(eq.win), 'Tỉ lệ HOÀ': pct(eq.tie), 'Tỉ lệ THUA': pct(eq.lose),

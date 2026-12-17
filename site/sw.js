@@ -1,5 +1,5 @@
 /* ThầnBài offline cache: app shell + model + wasm. API calls are never cached. */
-const V = 'thanbai-2612171643';
+const V = 'thanbai-2612171705';
 const CORE = ['./', 'index.html', 'styles.css', 'fonts.css', 'engine.js', 'detector.js', 'app.js', 'icon.svg', 'manifest.webmanifest',
   'vendor/ort.wasm.min.js', 'vendor/ort-wasm-simd-threaded.wasm', 'vendor/ort-wasm-simd-threaded.mjs', 'model/cards-int8.onnx'];
 self.addEventListener('install', (e) => {

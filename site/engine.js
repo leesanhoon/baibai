@@ -554,11 +554,185 @@
     return { pairs, together, expected, rate: pairs ? together / pairs : 0, baseRate: pairs ? expected / pairs : 0 };
   }
 
+  // ---------- Dự đoán lá sắp ra dựa trên ván trước ("data bài cũ") ----------
+  // Ý tưởng: sau khi gom bài ván trước rồi xào, lá nào đứng gần các lá ta đang thấy (bài tay + bài chung)
+  // trong thứ tự ván trước thì có khả năng nằm gần nhau ở ván này. Mô hình học tỉ lệ đó bằng giả lập
+  // (xào GSR R lần + cắt), nên khi xào kỹ tỉ lệ tự về 1 (không khác gì xác suất chuẩn).
+  // Đặc trưng: độ lệch CÓ DẤU (vị trí ván trước) giữa lá cần đoán và từng lá đang thấy; mỗi vai trò lá đang thấy
+  // (lá tay 1, lá tay 2, lá chung 1..4) có bảng tỉ lệ riêng, gộp bằng cách nhân (naive Bayes).
+  const MAXO = 40, NB = 2 * MAXO + 2;
+  const bk = (d) => d == null ? NB - 1 : Math.max(-MAXO, Math.min(MAXO, d)) + MAXO;
+  /** Thứ tự ván trước sau khi gom (giống gather): bài từng người theo chỗ ngồi (2 lá/người, úp thì bỏ trống), rồi bài chung. */
+  function prevOrder(round) {
+    const pos = new Map();
+    const hs = round.hands || [];
+    hs.forEach((h, s) => (h || []).forEach((c, k) => { if (c >= 0) pos.set(c, 2 * s + k); }));
+    const n = Math.max(hs.length, round.players || 0);
+    (round.board || []).forEach((c, j) => { pos.set(c, 2 * n + j); });
+    return pos;
+  }
+  function simPair(players, R, rand) {
+    const r1 = dealRound(shuffleInPlace(FULL.slice(), rand), players, true, true);
+    let deck = gather(r1);
+    for (let i = 0; i < R; i++) deck = riffle(deck, rand);
+    deck = cutDeck(deck, rand);
+    return [r1, dealRound(deck, players, true, true)];
+  }
+  const _memCache = new Map();
+  /**
+   * Học bằng giả lập: với R lần xào chẻ (riffle) + 1 lần cắt, lá đứng lệch d so với lá đang thấy ở ván trước
+   * thì khả năng nó là lá chung KẾ TIẾP / nằm trong tay đối thủ gấp bao nhiêu lần bình thường.
+   */
+  function memoryModel(opts) {
+    const players = opts.players, b = opts.boardLen || 0, R = opts.riffles, seat = opts.heroSeat || 0;
+    const trials = opts.trials || 12000;
+    const key = [players, b, R, seat, trials].join('|');
+    if (_memCache.has(key)) return _memCache.get(key);
+    const rand = rng(opts.seed || (7 + R * 13 + b));
+    const K = 2 + b;
+    const mk = () => Array.from({ length: K }, () => new Float64Array(NB));
+    const all = mk(), cB = mk(), cO = mk();
+    let tot = 0, hB = 0, hO = 0;
+    for (let t = 0; t < trials; t++) {
+      const [r1, r2] = simPair(players, R, rand);
+      const pos = prevOrder(r1);
+      const known = r2.hands[seat].concat(r2.board.slice(0, b));
+      const ks = new Set(known);
+      const nextC = r2.board[b];
+      const opp = new Set(); r2.hands.forEach((h, s2) => { if (s2 !== seat) h.forEach((c) => opp.add(c)); });
+      for (let c = 0; c < 52; c++) {
+        if (ks.has(c)) continue;
+        const pc = pos.get(c), yB = c === nextC, yO = opp.has(c);
+        tot++; if (yB) hB++; if (yO) hO++;
+        for (let j = 0; j < K; j++) {
+          const pk = pos.get(known[j]);
+          const o = bk(pc == null || pk == null ? null : pc - pk);
+          all[j][o]++; if (yB) cB[j][o]++; if (yO) cO[j][o]++;
+        }
+      }
+    }
+    const ratio = (cnt, hit) => { const base = hit / tot; return cnt.map((cj, j) => Array.from(cj, (x, o) => ((x + 30 * base) / (all[j][o] + 30)) / base)); };
+    const m = { board: ratio(cB, hB), opp: ratio(cO, hO), riffles: R, players, boardLen: b, trials };
+    _memCache.set(key, m);
+    return m;
+  }
+  /** Trọng số từng lá chưa thấy (1 = bình thường) cho 2 nhóm: lá chung kế tiếp, tay đối thủ. */
+  function memoryWeights(model, prevRound, known) {
+    const pos = prevOrder(prevRound);
+    const ks = new Set(known);
+    const w = { board: new Float64Array(52), opp: new Float64Array(52) };
+    for (let c = 0; c < 52; c++) {
+      if (ks.has(c)) continue;
+      const pc = pos.get(c);
+      let lb = 0, lo = 0;
+      for (let j = 0; j < known.length && j < model.board.length; j++) {
+        const pk = pos.get(known[j]);
+        const o = bk(pc == null || pk == null ? null : pc - pk);
+        lb += Math.log(model.board[j][o]); lo += Math.log(model.opp[j][o]);
+      }
+      // trộn 25% mức bình thường: phòng khi đoán sai cách xào (không làm đổi thứ tự lá, chỉ bớt tự tin)
+      w.board[c] = 0.75 * Math.exp(lb) + 0.25; w.opp[c] = 0.75 * Math.exp(lo) + 0.25;
+    }
+    return w;
+  }
+  /**
+   * Ước lượng bàn này xào mấy lần từ sổ: với từng cặp ván liền nhau (cùng số người, có đủ bài chung),
+   * xem số lần xào R nào giải thích lá chung thật tốt nhất (log-likelihood). Trả {best, scores, pairs}.
+   */
+  function estimateRiffles(rounds, opts) {
+    const cand = (opts && opts.candidates) || [0, 1, 2, 3, 4, 5, 7];
+    const pairs = [];
+    for (let i = 1; i < rounds.length; i++) {
+      const a = rounds[i - 1], c = rounds[i];
+      if (a.game !== 'poker' || c.game !== 'poker' || a.players !== c.players) continue;
+      const me = c.hands[c.heroSeat || 0] || [];
+      if (me.length < 2 || (c.board || []).length < 5) continue;
+      pairs.push([a, c]);
+    }
+    if (!pairs.length) return { best: null, scores: [], pairs: 0 };
+    const scores = cand.map((R) => {
+      let ll = 0, n = 0;
+      for (const [a, c] of pairs) {
+        for (let b = 0; b <= 4; b++) {
+          if (b === 1 || b === 2) continue;
+          const m = memoryModel({ players: c.players, boardLen: b, riffles: R, heroSeat: c.heroSeat || 0, trials: 6000 });
+          const known = c.hands[c.heroSeat || 0].concat(c.board.slice(0, b));
+          const w = memoryWeights(m, a, known);
+          const un = remainingDeck(known);
+          let s = 0; un.forEach((x) => { s += w.board[x]; });
+          ll += Math.log(w.board[c.board[b === 0 ? 0 : b]] / s) + Math.log(un.length); n++;
+        }
+      }
+      return { riffles: R, gain: n ? ll / n : 0 };
+    });
+    const best = scores.reduce((x, y) => (y.gain > x.gain ? y : x));
+    return { best: best.riffles, scores, pairs: pairs.length };
+  }
+  /**
+   * Equity có dùng trọng số: đối thủ rút lá theo w.opp, bài chung còn lại theo w.board (không hoàn lại).
+   * Trả thêm tần suất từng lá xuất hiện ở lá chung KẾ TIẾP.
+   */
+  function equityWeighted(opts) {
+    const hero = opts.hero, board = opts.board || [], dead = opts.dead || [], w = opts.weights;
+    const n = Math.max(1, Math.min(9, opts.opponents | 0 || 1));
+    const iters = opts.iters || 12000;
+    const rand = rng(opts.seed);
+    const deck = remainingDeck(hero.concat(board, dead));
+    const wo = deck.map((c) => (w ? w.opp[c] : 1)), wb = deck.map((c) => (w ? w.board[c] : 1));
+    const used = new Uint8Array(deck.length);
+    const pick = (ws) => {
+      let tot = 0; for (let i = 0; i < deck.length; i++) if (!used[i]) tot += ws[i];
+      let r = rand() * tot;
+      for (let i = 0; i < deck.length; i++) { if (used[i]) continue; r -= ws[i]; if (r <= 0) { used[i] = 1; return i; } }
+      for (let i = deck.length - 1; i >= 0; i--) if (!used[i]) { used[i] = 1; return i; }
+    };
+    let win = 0, tie = 0, share = 0;
+    const nextFreq = new Float64Array(52), cats = new Array(9).fill(0);
+    const hand = new Array(7), ob = new Array(7), opp = new Array(2 * n);
+    for (let it = 0; it < iters; it++) {
+      used.fill(0);
+      for (let i = 0; i < 2 * n; i++) opp[i] = deck[pick(wo)];
+      const full = board.slice();
+      while (full.length < 5) full.push(deck[pick(wb)]);
+      if (board.length < 5) nextFreq[full[board.length]]++;
+      hand[0] = hero[0]; hand[1] = hero[1];
+      for (let i = 0; i < 5; i++) { hand[2 + i] = full[i]; ob[2 + i] = full[i]; }
+      const hv = evaluate(hand); cats[catOf(hv)]++;
+      let best = -1, nbest = 0;
+      for (let p = 0; p < n; p++) {
+        ob[0] = opp[2 * p]; ob[1] = opp[2 * p + 1];
+        const v = evaluate(ob);
+        if (v > best) { best = v; nbest = 1; } else if (v === best) nbest++;
+      }
+      if (hv > best) { win++; share += 1; } else if (hv === best) { tie++; share += 1 / (nbest + 1); }
+    }
+    const atLeast = new Array(9).fill(0); let acc = 0;
+    for (let c = 8; c >= 0; c--) { acc += cats[c]; atLeast[c] = acc / iters; }
+    return { iters, win: win / iters, tie: tie / iters, lose: 1 - (win + tie) / iters, equity: share / iters,
+      atLeast, next: Array.from(nextFreq, (x) => x / iters) };
+  }
+  /**
+   * Gợi ý đi tiếp / dừng. equity = phần ăn trung bình; pot = tiền trên bàn trước khi theo; call = số phải bỏ thêm.
+   * Không có tiền cược: so với mức chia đều.
+   */
+  function decide(equity, players, pot, call) {
+    const fair = 1 / players;
+    if (call > 0 && pot >= 0) {
+      const need = call / (pot + call);
+      const ev = equity * (pot + call) - call;
+      const action = equity >= need + 0.15 && equity > fair * 1.5 ? 'to' : equity >= need ? 'theo' : 'bo';
+      return { action, need, ev, fair, mode: 'pot' };
+    }
+    const action = equity >= Math.max(0.5, fair * 2) ? 'to' : equity >= fair * 1.1 ? 'theo' : equity >= fair * 0.8 ? 'xem' : 'bo';
+    return { action, need: fair, ev: null, fair, mode: 'fair' };
+  }
+
   const API = {
     RANKS, SUITS, SUIT_SYM, CATS, CATS_EXPLAIN, FULL, card, rankOf, suitOf, label, code, parse, isRed,
     rng, shuffleInPlace, evaluate, catOf, equity, outs, riverDistribution, holeFacts, remainingDeck,
     bjVal, bjScore, bjNext, bjAdvise, settle, hiLo,
-    riffle, cutDeck, dealRound, gather, predict, simulateMemory, evaluateRecords, binomTail, stickiness
+    riffle, cutDeck, dealRound, gather, predict, simulateMemory, evaluateRecords, binomTail, stickiness,
+    memoryModel, memoryWeights, equityWeighted, decide, prevOrder, estimateRiffles
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.BB = API;
