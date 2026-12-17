@@ -156,6 +156,22 @@
       camDlg.oncancel = (e) => { e.preventDefault(); finish(false); };
       $('#camNext').onclick = () => { if (ti < targets.length - 1) { ti++; stab.reset(); paint(); } else finish(true); };
       $('#camUndo').onclick = () => { result[ti].pop(); paint(); };
+      $('#camAi').onclick = async () => {
+        const btn = $('#camAi');
+        const src = video.videoWidth ? video : null;
+        if (!src) { status.textContent = 'Chưa có hình từ camera.'; return; }
+        btn.disabled = true; holdStatus = performance.now() + 60000; status.textContent = 'AI đang đọc ảnh (10–30 giây)…';
+        try {
+          const cv = document.createElement('canvas'); const sc = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+          cv.width = Math.round(video.videoWidth * sc); cv.height = Math.round(video.videoHeight * sc);
+          cv.getContext('2d').drawImage(video, 0, 0, cv.width, cv.height);
+          const d = await ai('/api/read-cards', { image: cv.toDataURL('image/jpeg', 0.85) });
+          const cards = d.cards.map(B.parse).filter((c) => c >= 0);
+          addCards(cards);
+          status.textContent = cards.length ? `AI đọc được: ${cards.map(B.label).join(' ')}` : 'AI không thấy lá nào rõ.';
+        } catch (err) { status.textContent = err.message; }
+        holdStatus = performance.now() + 5000; btn.disabled = false;
+      };
       $('#camFile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
         status.textContent = 'Đang đọc ảnh…';
@@ -209,6 +225,48 @@
     return `<div class="seg" role="group" data-seg="${name}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}" aria-pressed="${String(v) === String(cur)}">${l}</button>`).join('')}</div>`;
   }
   const later = (fn) => setTimeout(fn, 30);
+
+  // ---------- AI (Claude qua máy chủ Hermes của Ninh) ----------
+  const API = location.hostname === '127.0.0.1' || location.hostname === 'localhost' ? 'http://127.0.0.1:8102' : 'https://thanbai-api.tanninh.id.vn';
+  async function ai(path, body) {
+    let r;
+    try {
+      r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error('Không kết nối được máy chủ AI (máy chủ có thể đang tắt). Các phần tính toán vẫn dùng bình thường.'); }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'AI lỗi ' + r.status);
+    return d;
+  }
+  function md(t) { // tiny safe markdown: headings, bold, bullets, paragraphs
+    const lines = esc(t).split('\n');
+    let h = '', inList = false;
+    for (let ln of lines) {
+      ln = ln.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      const li = ln.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+      if (li) { if (!inList) { h += '<ul class="ailist">'; inList = true; } h += `<li>${li[1]}</li>`; continue; }
+      if (inList) { h += '</ul>'; inList = false; }
+      const hd = ln.match(/^#{1,4}\s+(.*)$/);
+      if (hd) h += `<h4>${hd[1]}</h4>`;
+      else if (ln.trim()) h += `<p>${ln}</p>`;
+    }
+    return h + (inList ? '</ul>' : '');
+  }
+  function aiBox(id, label, run) {
+    return { html: `<div class="sec aibox"><div class="row between"><h3>AI phân tích</h3><button class="btn ghost sm" id="${id}Btn">${label}</button></div>
+      <div class="row" style="margin-top:8px"><input type="text" id="${id}Q" placeholder="Hỏi thêm (tuỳ chọn), vd: có nên tố không?" aria-label="Câu hỏi thêm cho AI" style="flex:1;min-width:0" maxlength="300"></div>
+      <div id="${id}Out" class="aiout" aria-live="polite"></div></div>`,
+      bind() {
+        const btn = $('#' + id + 'Btn'), out = $('#' + id + 'Out');
+        if (!btn) return;
+        btn.onclick = async () => {
+          btn.disabled = true; out.innerHTML = '<p class="muted small">AI đang suy nghĩ, thường mất 10–30 giây…</p>';
+          try { const d = await run(($('#' + id + 'Q') || {}).value || ''); out.innerHTML = md(d.text) + '<p class="muted small">Trả lời bởi Claude, dựa trên các con số ở trên.</p>'; }
+          catch (e) { out.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+          btn.disabled = false;
+        };
+      } };
+  }
+  const cardsTxt = (l) => l.map(B.label).join(' ');
 
   // =============== POKER ===============
   function renderPoker() {
@@ -291,7 +349,23 @@
         ${Object.keys(groups).sort((a, b) => b - a).map((k) => `<div style="margin-top:10px"><div class="small muted">→ ${B.CATS[k]} (${groups[k].length} lá)</div><div class="cards">${groups[k].map((c) => pc(c, 'xs')).join('')}</div></div>`).join('')}
         <p class="muted small">Đây là các lá giúp bạn mạnh hơn bài trên bàn. Đối thủ vẫn có thể mạnh hơn.</p></div>`;
     }
-    el.innerHTML = h;
+    const box = aiBox('pkAi', 'Hỏi AI', (q) => {
+      const grp = {};
+      if (o) o.outs.forEach((x) => { (grp[B.CATS[x.cat]] = grp[B.CATS[x.cat]] || []).push(B.label(x.card)); });
+      return ai('/api/advice', { game: 'poker', question: q, state: {
+        'Bài trên tay': cardsTxt(P.hero), 'Bài chung đang có': cardsTxt(P.board) || 'chưa ra', 'Lá đã lộ khác': cardsTxt(P.dead) || 'không',
+        'Số người cả bàn (kể cả mình)': P.players, 'Vòng': stage,
+        'Tỉ lệ THẮNG cả ván nếu chơi tới cuối': pct(eq.win), 'Tỉ lệ HOÀ': pct(eq.tie), 'Tỉ lệ THUA': pct(eq.lose),
+        'Phần ăn trung bình (equity)': pct(eq.equity), 'Phần ăn nếu mọi người ngang nhau': pct(1 / P.players),
+        'Khả năng có bộ này HOẶC MẠNH HƠN khi đủ 5 lá chung': Object.fromEntries(B.CATS.map((c, i) => [c, pct(atLeast[i])]).slice(1)),
+        'Bộ đang có bây giờ': o ? B.CATS[o.nowCat] : (P.board.length ? null : 'chưa có bài chung'),
+        'Lá mà nếu ra ở lá KẾ TIẾP thì mình lên NGAY bộ đó (đã thành bộ, không phải chờ thêm)': o ? grp : null,
+        'Xác suất lá kế tiếp là 1 trong các lá trên': o ? pct(o.pNext) : null,
+        'Xác suất ít nhất 1 lá như vậy ra trong 2 lá còn lại (turn+river) — đây KHÔNG phải tỉ lệ thắng': o && P.board.length === 3 ? pct(o.pByRiver) : null
+      } });
+    });
+    el.innerHTML = h + box.html;
+    box.bind();
   }
 
   // =============== XÌ DÁCH ===============
@@ -368,6 +442,17 @@
       <div class="sec"><h3>Đếm bài công khai (Hi-Lo)</h3>
         <p class="small">Lá 2–6 cộng 1, lá 10/J/Q/K/A trừ 1, lá 7–9 không tính. Điểm đếm hiện tại: <b>${hl.running > 0 ? '+' : ''}${hl.running}</b>, chia theo số bộ còn lại: <b>${hl.trueCount.toFixed(1).replace('.', ',')}</b>.</p>
         <p class="small muted">${hl.trueCount >= 2 ? 'Còn nhiều lá to: rút dễ quắc hơn, nhà cái cũng dễ quắc hơn.' : hl.trueCount <= -2 ? 'Còn nhiều lá nhỏ: rút thêm ít rủi ro hơn bình thường.' : 'Bộ bài đang cân bằng.'}</p></div>`;
+    const box = aiBox('xdAi', 'Hỏi AI', (q) => ai('/api/advice', { game: 'xidach', question: q, state: {
+      luat: X.rule === 'vn' ? 'Xì dách Việt Nam: xì bàn > xì dách > ngũ linh > điểm; dưới 16 là non phải rút; quá 21 quắc; nhà cái rút tới 15' : 'Blackjack quốc tế, nhà cái rút tới 17',
+      so_bo: X.decks, bai_toi: cardsTxt(X.player), la_ngua_nha_cai: cardsTxt(X.up), diem: sc.total, tinh_trang: KIND_VN[sc.kind],
+      goi_y_may: final ? 'ván đã chốt' : (adv.advice === 'rut' ? 'rút' : 'dằn'),
+      rut_1_la: final ? null : { quac: pct(nx.pBust), an_toan: pct(nx.pSafe) },
+      dan_ngay: final ? null : { thang: pct(adv.stand.win), hoa: pct(adv.stand.push), thua: pct(adv.stand.lose) },
+      rut_roi_dan: final ? null : { thang: pct(adv.hit1.win), hoa: pct(adv.hit1.push), thua: pct(adv.hit1.lose) },
+      dem_hilo: hl.running, dem_chia_bo: +hl.trueCount.toFixed(1), so_la_da_lat: X.seen.length
+    } }));
+    el.insertAdjacentHTML('beforeend', box.html);
+    box.bind();
   }
 
   // =============== SỔ GHI BÀI ===============
@@ -524,7 +609,25 @@
       <div class="sec"><h3>Kiểm tra xào bài</h3>
         <p class="small">Trong ${st.pairs} cặp lá từng ở cùng một tay, có <b>${pct(st.rate)}</b> ván sau lại rơi vào cùng người hoặc hai người ngồi cạnh nhau. Nếu xào kỹ thì con số này khoảng <b>${pct(st.baseRate)}</b>.</p>
         <p class="small muted">${st.pairs < 15 ? 'Chưa đủ dữ liệu.' : st.rate > st.baseRate * 1.4 ? 'Bài đang dính cụm: nên xào chẻ đôi khoảng 7 lần cho công bằng.' : 'Bài xào ổn.'}</p></div>
-      <p class="muted small">Cách chấm: với mỗi ván, AI chỉ nhìn ván ngay trước và 2 lá của bạn, đưa ra 4 lá đoán. Đúng khi lá đó nằm trong bài đã lật của người khác. "Đoán mò" là tỉ lệ đúng nếu chọn 4 lá bất kỳ.</p>`;
+      <p class="muted small">Cách chấm: với mỗi ván, AI chỉ nhìn ván ngay trước và 2 lá của bạn, đưa ra 4 lá đoán. Đúng khi lá đó nằm trong bài đã lật của người khác. "Đoán mò" là tỉ lệ đúng nếu chọn 4 lá bất kỳ.</p>
+      <div class="sec"><div class="row between"><h3>Báo cáo đồ án bằng AI</h3><button class="btn" id="repBtn">Viết báo cáo</button></div>
+        <p class="small muted">AI đọc toàn bộ sổ bài (tối đa 120 ván gần nhất) cùng các số liệu trên rồi viết báo cáo ngắn. Mất khoảng 20–60 giây.</p>
+        <div id="repOut" class="aiout" aria-live="polite"></div>
+        <div class="row" id="repTools" hidden><button class="btn ghost sm" id="repCopy">Chép báo cáo</button><button class="btn ghost sm" id="repDl">Tải về (.md)</button></div></div>`;
+    let repText = '';
+    $('#repBtn').onclick = async () => {
+      const btn = $('#repBtn'), out = $('#repOut');
+      btn.disabled = true; out.innerHTML = '<p class="muted small">AI đang đọc sổ bài…</p>';
+      try {
+        const d = await ai('/api/report', { rounds: rs.slice(-120).map((r) => ({ id: r.id, names: r.names, heroSeat: r.heroSeat, hands: r.hands.map(cardsTxt), board: cardsTxt(r.board || []), mau: !!r.demo })),
+          stats: { so_van: rs.length, ai_doan_trung: pct(ev.hitRate), doan_mo: pct(ev.baseline), so_lan_doan: ev.preds, gap_lan: +ev.lift.toFixed(2), p_value: +ev.pValue.toFixed(4),
+            cap_la_dinh_cum: pct(st.rate), muc_neu_xao_ky: pct(st.baseRate), so_cap_xet: st.pairs } });
+        repText = d.text; out.innerHTML = md(d.text); $('#repTools').hidden = false;
+      } catch (e) { out.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+      btn.disabled = false;
+    };
+    $('#repCopy').onclick = () => navigator.clipboard && navigator.clipboard.writeText(repText);
+    $('#repDl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([repText], { type: 'text/markdown' })); a.download = 'bao-cao-than-bai.md'; a.click(); };
   }
 
   // =============== MÔ PHỎNG ===============
@@ -653,5 +756,6 @@
     t.textContent = 'Đã chuyển dữ liệu từ địa chỉ cũ baibai sang thanbai';
     document.body.appendChild(t); setTimeout(() => t.remove(), 5000);
   }
+  if ('serviceWorker' in navigator && !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
   window.BBApp = { S, save, route, scanCards };
 })();
