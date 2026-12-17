@@ -2,7 +2,7 @@
 
 Đồ án phân tích dữ liệu bài: xác suất Poker (Texas Hold'em) và Xì dách, sổ ghi bài bằng camera, và thí nghiệm "AI nhớ bài từ ván trước có đoán đúng không".
 
-- Web: https://baibai.tanninh.id.vn
+- Web: https://thanbai.tanninh.id.vn
 - Tĩnh, chạy hết trên trình duyệt. Nhận bài bằng YOLOv8n (52 lớp, nguồn `qcxiong/playing-cards-yolov8` trên Hugging Face), xuất ONNX int8, chạy bằng onnxruntime-web.
 - `site/engine.js`: đánh giá tay bài, Monte Carlo equity, outs, xác suất chính xác, xì dách (luật VN + quốc tế), mô hình xào GSR riffle, bộ đoán "nhớ bài" và chấm điểm.
 

@@ -22,6 +22,23 @@
   for (const k of Object.keys(DEF)) if (typeof DEF[k] === 'object' && !Array.isArray(DEF[k])) S[k] = Object.assign({}, DEF[k], S[k]);
   const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
+  // Data carried over from the old address (baibai.tanninh.id.vn → thanbai): #nhan=<base64 JSON>&to=<hash>
+  let movedNote = false;
+  (function importMoved() {
+    const m = location.hash.match(/^#nhan=([^&]+)(?:&to=(.*))?$/);
+    if (!m) return;
+    const to = m[2] ? decodeURIComponent(m[2]) : '#/poker';
+    try {
+      const d = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+      const localRounds = (S.rounds || []).length;
+      if (d && typeof d === 'object' && (d.rounds || []).length >= localRounds) {
+        for (const k of Object.keys(DEF)) if (d[k] != null) S[k] = typeof DEF[k] === 'object' && !Array.isArray(DEF[k]) ? Object.assign({}, DEF[k], d[k]) : d[k];
+        save(); movedNote = true;
+      }
+    } catch (e) { /* ignore bad payload */ }
+    history.replaceState(null, '', location.pathname + location.search + (to || '#/poker'));
+  })();
+
   // ---------- card rendering ----------
   function pc(c, size) {
     const l = B.label(c);
@@ -630,5 +647,11 @@
   }
   window.addEventListener('hashchange', route);
   route();
+  if (movedNote) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.setAttribute('role', 'status');
+    t.textContent = 'Đã chuyển dữ liệu từ địa chỉ cũ baibai sang thanbai';
+    document.body.appendChild(t); setTimeout(() => t.remove(), 5000);
+  }
   window.BBApp = { S, save, route, scanCards };
 })();
