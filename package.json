@@ -1,0 +1,5 @@
+{
+  "name": "baibai",
+  "private": true,
+  "scripts": { "test": "node --test test/engine.test.cjs" }
+}

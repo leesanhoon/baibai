@@ -1,0 +1,15 @@
+# GitHub Pages deploy for a plain static folder (no build step): HTML/CSS/JS prototypes, mockups.
+# Copy to .github/workflows/pages.yml and set `path:` to the folder that holds index.html.
+# Put the CNAME file (one line: <sub>.tanninh.id.vn) INSIDE that folder so every deploy keeps the custom domain.
+name: pages
+on: { push: { branches: [main] }, workflow_dispatch: {} }
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - uses: actions/deploy-pages@v4

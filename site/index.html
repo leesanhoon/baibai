@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>BàiBài · Sổ bài & xác suất Poker, Xì dách</title>
+<meta name="description" content="Đồ án phân tích dữ liệu bài: ghi lại các ván bằng camera, tính xác suất Poker và Xì dách, kiểm tra AI nhớ bài có đoán đúng không.">
+<meta name="theme-color" content="#0f1a16">
+<script>if(location.protocol==='http:'&&location.hostname==='baibai.tanninh.id.vn')location.replace('https://'+location.host+location.pathname+location.search+location.hash)</script>
+<link rel="preload" href="fonts/be-vietnam-pro-vietnamese-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts.css?v=2612171506">
+<link rel="stylesheet" href="styles.css?v=2612171506">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/poker" aria-label="BàiBài trang chính">
+    <img src="icon.svg" alt="" width="28" height="28"><span>BàiBài</span>
+  </a>
+  <nav class="tabs" aria-label="Chức năng">
+    <a href="#/poker" data-r="poker">Poker</a>
+    <a href="#/xidach" data-r="xidach">Xì dách</a>
+    <a href="#/so" data-r="so">Sổ ghi bài</a>
+    <a href="#/nho" data-r="nho">Nhớ bài</a>
+    <a href="#/mophong" data-r="mophong">Mô phỏng</a>
+    <a href="#/luyen" data-r="luyen">Luyện tập</a>
+  </nav>
+</header>
+<main id="view" tabindex="-1"></main>
+<footer class="foot">
+  Đồ án học thuật về xác suất và dữ liệu. Mọi tính toán và nhận diện chạy ngay trên máy bạn, không gửi ảnh đi đâu.
+  <a href="#/gioithieu">Cách tính & giới hạn</a>
+</footer>
+
+<dialog id="picker" aria-labelledby="pickerTitle">
+  <form method="dialog" class="picker">
+    <div class="picker-head">
+      <h2 id="pickerTitle">Chọn lá bài</h2>
+      <button class="btn ghost sm" value="cancel" aria-label="Đóng">Đóng</button>
+    </div>
+    <div id="pickerGrid" class="pgrid"></div>
+    <div class="picker-foot">
+      <span id="pickerInfo" class="muted"></span>
+      <button class="btn" value="ok" id="pickerOk">Xong</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cam" aria-labelledby="camTitle" class="camdlg">
+  <div class="cam">
+    <div class="picker-head">
+      <h2 id="camTitle">Quét bài bằng camera</h2>
+      <button class="btn ghost sm" id="camClose">Đóng</button>
+    </div>
+    <div class="cam-stage">
+      <video id="camVideo" playsinline muted></video>
+      <canvas id="camOverlay"></canvas>
+      <p id="camStatus" class="cam-status">Đang mở camera…</p>
+    </div>
+    <div class="cam-target" id="camTarget"></div>
+    <div class="cam-found" id="camFound" aria-live="polite"></div>
+    <div class="cam-actions">
+      <label class="btn ghost sm filebtn">Dùng ảnh có sẵn<input type="file" accept="image/*" id="camFile" hidden></label>
+      <button class="btn ghost sm" id="camFlip">Đổi camera</button>
+      <button class="btn ghost sm" id="camUndo">Bỏ lá cuối</button>
+      <button class="btn" id="camNext">Người tiếp theo</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="engine.js?v=2612171506"></script>
+<script src="vendor/ort.wasm.min.js?v=2612171506" defer></script>
+<script src="detector.js?v=2612171506" defer></script>
+<script src="app.js?v=2612171506" defer></script>
+</body>
+</html>
